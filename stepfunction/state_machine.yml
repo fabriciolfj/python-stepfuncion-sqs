@@ -1,0 +1,30 @@
+Comment: "Envia evento de pessoa para o SQS e aguarda callback do consumer (WaitForTaskToken)"
+StartAt: PublicarEventoPessoa
+
+States:
+  PublicarEventoPessoa:
+    Type: Task
+    Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken"
+    Parameters:
+      QueueUrl: "${sqs_queue_url}"
+      MessageBody:
+        "taskToken.$": "$$.Task.Token"
+        "pessoa.$": "$"
+    HeartbeatSeconds: 300
+    TimeoutSeconds: 900
+    Catch:
+      - ErrorEquals:
+          - States.HeartbeatTimeout
+          - States.TaskFailed
+        Next: ProcessamentoFalhou
+        ResultPath: "$.erro"
+    Next: ProcessarEventoPessoa
+
+  ProcessarEventoPessoa: (aqui vou chamar outra step mas a entrada para essa step e consequentemente para sua fila vai ser id nome descricao eo token da primeira que vai aguardar essa step tb)
+    Type: Succeed
+    Comment: "Consumer processou e devolveu o token com sucesso"
+
+  ProcessamentoFalhou:
+    Type: Fail
+    Error: ProcessamentoFalhou
+    Cause: "Consumer nao completou dentro do timeout ou reportou falha"
