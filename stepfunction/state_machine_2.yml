@@ -1,0 +1,51 @@
+# ═══════════════════════════════════════════════════════════════════
+# SEGUNDA STATE MACHINE
+# Fluxo:
+#   1. Recebe no input: token-B (da primeira SM) + payload
+#   2. Publica no SQS-2 com token-C e aguarda consumer
+#   3. Consumer devolve token-C → retoma
+#      ResultPath preserva $.taskToken (token-B) no contexto
+#   4. Devolve token-B para a primeira SM via sendTaskSuccess → encerra
+# ═══════════════════════════════════════════════════════════════════
+
+Comment: "Processa evento via SQS-2 e devolve o token para a primeira SM"
+StartAt: PublicarEventoSegunda
+
+States:
+  PublicarEventoSegunda:
+    Type: Task
+    Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken"
+    Parameters:
+      QueueUrl: "${sqs_queue_url}"
+      MessageBody:
+        "tokenSegundaSm.$": "$$.Task.Token"      # token-C apenas — consumer SQS-2 só precisa deste
+        pessoa:
+          "id.$": "$.id"
+          "name.$": "$.name"              # $.taskToken (token-B) NÃO vai para a fila
+    TimeoutSeconds: 900
+    ResultPath: "$.resultadoSQS2"           # salva output do consumer sem sobrescrever $.taskToken
+    Catch:
+      - ErrorEquals:
+          - States.TaskFailed
+        Next: ProcessamentoFalhou
+        ResultPath: "$.erro"
+    Next: DevolverTokenPrimeiraStep
+
+  DevolverTokenPrimeiraStep:
+    Type: Task
+    Resource: "arn:aws:states:::aws-sdk:sfn:sendTaskSuccess"
+    Parameters:
+      TaskToken.$: "$.tokenPrimeiraSm"            # token-B — estava no contexto desde o início
+      Output:
+        "status": "CONCLUIDO"
+        "resultadoSQS2.$": "$.resultadoSQS2"
+    Next: Finalizado
+
+  Finalizado:
+    Type: Succeed
+    Comment: "Segunda SM encerrada — primeira SM retomada via token-B"
+
+  ProcessamentoFalhou:
+    Type: Fail
+    Error: ProcessamentoFalhou
+    Cause: "Falha ou timeout na segunda SM"

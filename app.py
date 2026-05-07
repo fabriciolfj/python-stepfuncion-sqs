@@ -27,8 +27,10 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 AWS_REGION          = "us-east-1"
-STATE_MACHINE_ARN   = "arn:aws:states:us-east-1:848211333647:stateMachine:sf-evento-pessoa-dev"
-SQS_QUEUE_URL       = "https://sqs.us-east-1.amazonaws.com/848211333647/sqs-evento-step"
+STATE_FIRST_ARN   = "arn:aws:states:us-east-1:848211333647:stateMachine:sf-evento-dev-first"
+STATE_SECOND_ARN   = "arn:aws:states:us-east-1:848211333647:stateMachine:sf-evento-dev-second"
+SQS_FIRST       = "https://sqs.us-east-1.amazonaws.com/848211333647/sqs-evento-primeira-step"
+SQS_SECOND       = "https://sqs.us-east-1.amazonaws.com/848211333647/sqs-evento-segunda-step"
 
 # Clientes boto3
 sfn = boto3.client("stepfunctions", region_name=AWS_REGION)
@@ -53,7 +55,7 @@ def invoker(pessoa_id: str, nome: str) -> dict:
     log.info("Iniciando execução | name=%s | payload=%s", execution_name, payload)
 
     response = sfn.start_execution(
-        stateMachineArn=STATE_MACHINE_ARN,
+        stateMachineArn=STATE_FIRST_ARN,
         name=execution_name,
         input=json.dumps(payload),
     )
@@ -65,14 +67,14 @@ def invoker(pessoa_id: str, nome: str) -> dict:
     return {"executionArn": execution_arn, "payload": payload}
 
 
-def consumer(poll_interval_seconds: int = 5):
+def consumer(queue: str, poll_interval_seconds: int = 5):
 
-    log.info("Consumer iniciado. Aguardando mensagens em: %s", SQS_QUEUE_URL)
+    log.info("Consumer iniciado. Aguardando mensagens em: %s", queue)
 
     while True:
         try:
             response = sqs.receive_message(
-                QueueUrl            = SQS_QUEUE_URL,
+                QueueUrl            = queue,
                 MaxNumberOfMessages = 1,
                 WaitTimeSeconds     = 20,   # long polling
                 AttributeNames      = ["All"],
@@ -97,7 +99,7 @@ def consumer(poll_interval_seconds: int = 5):
                 _deletar_mensagem(receipt_handle)
                 continue
 
-            task_token = body.get("taskToken")
+            task_token = body.get("taskToken") if body.get("taskToken") else  body.get("tokenSegundaSm")
             pessoa     = body.get("pessoa", {})
 
             if not task_token:
@@ -122,7 +124,7 @@ def consumer(poll_interval_seconds: int = 5):
 
             # ── Fechar o callback da Step Function ─────────────────────────
             _enviar_task_success(task_token, resultado)
-            _deletar_mensagem(receipt_handle)
+            _deletar_mensagem(queue, receipt_handle)
 
 
 def _processar_pessoa(pessoa: dict) -> dict:
@@ -172,10 +174,10 @@ def _enviar_task_failure(task_token: str, causa: str) -> None:
     )
 
 
-def _deletar_mensagem(receipt_handle: str) -> None:
+def _deletar_mensagem(queue: str, receipt_handle: str) -> None:
     try:
         sqs.delete_message(
-            QueueUrl      = SQS_QUEUE_URL,
+            QueueUrl      = queue,
             ReceiptHandle = receipt_handle,
         )
         log.info("Mensagem deletada da fila.")
@@ -197,7 +199,7 @@ if __name__ == "__main__":
         )
 
     elif modo == "consumer":
-        consumer()
+        consumer(SQS_SECOND)
 
     else:
         print(f"Modo desconhecido: {modo}")

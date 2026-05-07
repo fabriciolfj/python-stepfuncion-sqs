@@ -1,0 +1,48 @@
+Comment: "Envia evento de pessoa para o SQS e aguarda callback do consumer (WaitForTaskToken)"
+StartAt: PublicarEventoPessoa
+
+States:
+  PublicarEventoPessoa:
+    Type: Task
+    Resource: "arn:aws:states:::sqs:sendMessage.waitForTaskToken"
+    Parameters:
+      QueueUrl: "${sqs_queue_url}"
+      MessageBody:
+        "taskToken.$": "$$.Task.Token" #token  -A
+        "pessoa.$": "$"
+    TimeoutSeconds: 900
+    ResultPath: "$.ResultadoSQS1"
+    Catch:
+      - ErrorEquals:
+          - States.TaskFailed
+        Next: ProcessamentoFalhou
+        ResultPath: "$.erro"
+    Next: InvocarSegundaStep
+
+  InvocarSegundaStep:
+    Type: Task
+    Resource: "arn:aws:states:::states:startExecution.waitForTaskToken"
+    Parameters:
+      StateMachineArn: "${segunda_state_machine_arn}"
+      Input:
+        "tokenPrimeiraSm.$": "$$.Task.Token"      # token-B — segunda SM deve devolver este
+        "id.$": "$.id"
+        "name.$": "$.name"
+    TimeoutSeconds: 900
+    ResultPath: "$.resultadoSegundaStep"
+    Catch:
+      - ErrorEquals:
+        - States.TaskFailed
+        Next: ProcessamentoFalhou
+        ResultPath: "$.erro"
+    Next: ProcessarEventoPessoa
+
+
+  ProcessarEventoPessoa:
+    Type: Succeed
+    Comment: "Consumer processou e devolveu o token com sucesso"
+
+  ProcessamentoFalhou:
+    Type: Fail
+    Error: ProcessamentoFalhou
+    Cause: "Consumer nao completou dentro do timeout ou reportou falha"

@@ -13,5 +13,5 @@ variable "environment" {
 variable "app_name" {
   description = "Nome base da aplicação"
   type        = string
-  default     = "evento-pessoa"
+  default     = "evento"
 }
